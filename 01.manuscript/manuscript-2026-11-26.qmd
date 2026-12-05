@@ -3887,7 +3887,7 @@ if (!file.exists(state_tif)) {
   # would run high
   a90 <- ee$Image(asset_id)$divide(100)
   raw <- ee$Image(asset_id)
-  # a 90 m cell rated susceptible by the rule of the class map in statewide-release
+  # a 90 m cell rated susceptible by the rule of the class asset in statewide-release
   sus90 <- raw$select("VV")$unmask(0)$gte(unname(round(100 * pooled_strip["thr_VV"])))$
     And(raw$select("scenes")$unmask(0)$gt(0))
   # 90 m cells averaged into each 1 km cell, the last band the share of the 1 km cell that is
@@ -3943,7 +3943,7 @@ vv <- state$VV
 vv[state$scenes == 0] <- NA
 state$VV <- vv
 # square kilometres of forest and of forest rated susceptible at 90 m, the shares of each 1 km cell
-# summed, so the table follows the class map (decision 9, 2026-11-10)
+# summed, so the table follows the class asset (decision 9, 2026-11-10)
 state_area <- do.call(rbind, lapply(c(names(regions), "alaska"), function(nm) {
   v <- if (nm == "alaska") as.data.frame(terra::values(state)) else
     terra::extract(state, terra::vect(reg_sf[reg_sf$region == nm, ]), ID = FALSE)
@@ -4111,7 +4111,7 @@ delayedAssign("a90", ee$Image(asset_id))
 thr100 <- round(100 * pooled_strip["thr_VV"])
 public <- reticulate::dict(readers = list(), writers = list(), all_users_can_read = TRUE)
 share_assets <- TRUE
-# the class map as its own asset: 1 no forest, 2 forest below the threshold, 3 forest at or above
+# the classes as their own asset: 1 no forest, 2 forest below the threshold, 3 forest at or above
 # it, 4 forest no scene covered, masked outside the state
 if (!file.exists(class_csv)) {
   cls <- a90$select("forest")$unmask(0)$gt(0)$

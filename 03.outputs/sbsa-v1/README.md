@@ -10,7 +10,7 @@ The threshold was set on 40,922 cells of the Zwieback (2023) severity map in the
 |---|---|
 | `sbsa_90m_v1.tif` | Two Int16 bands on the Alaska Albers grid (EPSG:3338), 29,376 by 23,500 cells of 90 m. Band 1, VV, is the mean backscatter in dB times 100, with the scale factor 0.01 written into the file. Band 2, forest, is the percent of the cell that is conifer forest. No data is -32768. |
 | `sbsa_class_v1.tif` | One Byte band on the same grid. 1 no forest mapped, 2 forest not susceptible, 3 forest susceptible, 4 forest that no radar scene covered. No data is 0, outside Alaska. |
-| `sbsa_class_v1.qml` | A QGIS style for the class map. |
+| `sbsa_class_v1.qml` | A QGIS style for `sbsa_class_v1.tif`. |
 | `spruce-beetle-susceptibility-map-v1.zip` | The manuscript sources, input, scripts, and outputs, which are rebuilt using the manuscript.qmd file. |
 
 Class 3 holds exactly the cells whose VV is -8.24 dB or more. This was checked over all 690,336,000 cells on 27 November 2026. The forest backscatter has a median of -9.62 dB, and 99.8% of forest cells lie between -15.4 and -2.2 dB. 24,864 cells, 0.03%, exceed 0 dB, which suggests strong reflectors such as buildings or steep slopes facing the satellite.
