@@ -3663,10 +3663,10 @@ skew_csv <- "03.outputs/strip_skew.csv"
 # the mean backscatter of an even grid of Alaska's forest cells against that of the strip's
 # labelled cells, read once
 if (!file.exists(skew_csv)) {
-  # the 90 m map that the statewide-release chunk wrote
-  g <- terra::spatSample(terra::rast("03.outputs/release/spruce_susceptibility_alaska_90m.tif"),
+  # the 90 m map that the statewide-release chunk wrote, missing where a cell held no forest or no
+  # scene covered it
+  g <- terra::spatSample(terra::rast("03.outputs/sbsa-v1/sbsa_90m_v1.tif"),
                          400000, method = "regular", na.rm = TRUE, as.df = TRUE)
-  g <- g[g$forest > 0 & g$scenes > 0, ]
   st <- read.csv("02.inputs/derived/strip_cells.csv")
   write.csv(data.frame(n = nrow(g), median_alaska = median(g$VV), median_strip = median(st$level),
                        outside = mean(g$VV < min(st$level) | g$VV > max(st$level))),
@@ -4099,12 +4099,12 @@ write.csv(optical_coverage, cov_csv, row.names = FALSE)
 #| label: statewide-release
 #| echo: true
 #| output: false
-# The release package for managers: the 90 m asset read back whole, clipped to the state, as Cloud
-# Optimized GeoTIFFs with a README and a QGIS style, zipped for one download from the
-# GitHub release, and the two assets opened to every Earth Engine user. The sources are those of
-# the statewide chunks above.
-release_dir <- "03.outputs/release"
-release_zip <- file.path(release_dir, "spruce_susceptibility_alaska_90m.zip")
+# The published files of 03.outputs/sbsa-v1: the VV and forest bands of the 90 m asset read back
+# whole, clipped to the state, and the classes, as Cloud Optimized GeoTIFFs, and the two assets
+# opened to every Earth Engine user. The sources are those of the statewide chunks above.
+release_dir <- "03.outputs/sbsa-v1"
+full_tif <- file.path(release_dir, "sbsa_90m_v1.tif")
+class_tif <- file.path(release_dir, "sbsa_class_v1.tif")
 class_asset <- file.path(asset_root, "spruce_susceptibility_alaska_90m_class_v4")
 class_csv <- "03.outputs/statewide_class_task.csv"
 delayedAssign("a90", ee$Image(asset_id))
@@ -4137,8 +4137,8 @@ if (share_assets && !file.exists(shared_csv)) {
                        shared = format(Sys.time(), "%Y-%m-%d %H:%M")),
             shared_csv, row.names = FALSE)
 }
-# the download needs Earth Engine; a copy without it skips the release, which no later chunk reads
-if (!file.exists(release_zip) && !is.null(ee_module)) {
+# the download needs Earth Engine; a copy without it keeps the published files
+if (!file.exists(full_tif) && !is.null(ee_module)) {
   tile_dir <- "02.inputs/derived/release_tiles"
   dir.create(tile_dir, showWarnings = FALSE)
   dir.create(release_dir, showWarnings = FALSE)
@@ -4172,9 +4172,10 @@ if (!file.exists(release_zip) && !is.null(ee_module)) {
     }
     list.files(tile_dir, paste0("^", prefix, "_.*\\.tif$"), full.names = TRUE)
   }
-  # three Int16 bands with their masks, 2,000 by 2,000 cells a request, -32768 where the cell holds
-  # no forest or lies outside the state
-  full_tiles <- fetch(a90$clip(ak)$unmask(-32768L), "full", 2000L)
+  # two Int16 bands, 2,000 by 2,000 cells a request, -32768 where the cell holds no forest or lies
+  # outside the state
+  full_tiles <- fetch(a90$select(c("VV", "forest"))$updateMask(a90$select("forest")$gt(0))$
+                        clip(ak)$unmask(-32768L), "sbsa", 2000L)
   repeat {
     st <- ee$data$getTaskStatus(read.csv(class_csv)$task)[[1]]$state
     if (st == "COMPLETED") break
@@ -4184,17 +4185,14 @@ if (!file.exists(release_zip) && !is.null(ee_module)) {
   # one Byte band read from the finished asset, 0 outside the state, which the download declares as
   # no data
   class_tiles <- fetch(ee$Image(class_asset)$unmask(0L, FALSE), "class", 4800L)
-  full_tif <- file.path(release_dir, "spruce_susceptibility_alaska_90m.tif")
-  class_tif <- file.path(release_dir, "spruce_susceptibility_alaska_90m_class.tif")
-  vrt <- file.path(tile_dir, "full.vrt")
+  vrt <- file.path(tile_dir, "sbsa.vrt")
   sf::gdal_utils("buildvrt", full_tiles, vrt, quiet = TRUE)
-  # band names and the 0.01 scale factor, carried into the GeoTIFF
+  # band names, and the 0.01 scale factor of VV, carried into the GeoTIFF; forest is in per cent
   x <- readLines(vrt)
-  for (i in 1:3) x <- sub(
-    sprintf('(<VRTRasterBand dataType="Int16" band="%d"[^>]*>)', i),
-    sprintf("\\1<Description>%s</Description><Scale>0.01</Scale><Offset>0</Offset>",
-            c("VV", "scenes", "forest")[i]),
-    x)
+  tags <- c("<Description>VV</Description><Scale>0.01</Scale><Offset>0</Offset>",
+            "<Description>forest</Description>")
+  for (i in 1:2) x <- sub(
+    sprintf('(<VRTRasterBand dataType="Int16" band="%d"[^>]*>)', i), paste0("\\1", tags[i]), x)
   writeLines(x, vrt)
   sf::gdal_utils("translate", vrt, full_tif,
                  options = c("-of", "COG", "-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=2", "-co",
@@ -4213,46 +4211,6 @@ if (!file.exists(release_zip) && !is.null(ee_module)) {
                      gdal = c("COMPRESS=DEFLATE", "RESAMPLING=NEAREST", "BIGTIFF=IF_SAFER",
                               "NUM_THREADS=ALL_CPUS"),
                      overwrite = TRUE)
-  fill <- function(txt, vals) {
-    for (k in names(vals)) txt <- gsub(paste0("{{", k, "}}"), vals[[k]], txt, fixed = TRUE)
-    # the README from its template, every number from the saved tables
-    txt
-  }
-  share <- function(nm) sprintf("%.0f", 100 * state_area$susceptible_km2[state_area$region == nm] /
-                                  state_area$forest_km2[state_area$region == nm])
-  vals <- list(
-    date = format(Sys.Date(), "%d %B %Y"), thr = sprintf("%.2f", pooled_strip["thr_VV"]),
-    thr100 = sprintf("%d", thr100), n_dead = format(pooled_strip["n_dead"], big.mark = " "),
-    n_alive = format(pooled_strip["n_alive"], big.mark = " "),
-    sens = sprintf("%.0f", 100 * pooled_strip["sens_VV"]),
-    spec = sprintf("%.0f", 100 * pooled_strip["spec_VV"]),
-    oa = sprintf("%.0f", 100 * pooled_strip["acc_VV"]), auc = sprintf("%.2f", pooled_strip["AUC"]),
-    kappa = sprintf("%.2f", dsev$kappa[dsev$source == "Sentinel-1 VV, statewide product"]),
-    auc_kenai = sprintf("%.2f", region_auc["AUC_VV", "kenai"]),
-    auc_matsu = sprintf("%.2f", region_auc["AUC_VV", "matsu"]),
-    auc_copper = sprintf("%.2f", region_auc["AUC_VV", "copper"]),
-    auc_interior = sprintf("%.2f", region_auc["AUC_VV", "interior"]),
-    forest_km2 = format(round(state_area$forest_km2[state_area$region == "alaska"]),
-                        big.mark = " "),
-    susc_pct = share("alaska"), kenai_pct = share("kenai"), matsu_pct = share("matsu"),
-    copper_pct = share("copper"), interior_pct = share("interior"),
-    scenes = sprintf("%d", pooled_strip["scenes"]), angle_slope = sprintf("%.3f", angle_slope),
-    ncol = format(nc, big.mark = " "), nrow = format(nr, big.mark = " "),
-    x0 = format(x0, big.mark = " "), y1 = format(y1, big.mark = " "),
-    size_full = sprintf("%.0f", file.size(full_tif) / 1e6),
-    size_class = sprintf("%.0f", file.size(class_tif) / 1e6),
-    asset = asset_id, class_asset = class_asset,
-    release_url = paste0("https://github.com/seamusrobertmurphy/",
-                         "alaska-spruce-beetle-susceptibility-map/releases/tag/map-v1.0")
-  )
-  writeLines(fill(readLines(file.path(release_dir, "README_template.md")), vals),
-             file.path(release_dir, "README.md"))
-  files <- c(full_tif, class_tif, paste0(class_tif, ".aux.xml"),
-             file.path(release_dir,
-                       c("spruce_susceptibility_alaska_90m_class.qml", "README.md")))
-  files <- files[file.exists(files)]
-  # one archive, the GeoTIFFs stored without a second compression
-  utils::zip(release_zip, files, flags = "-j -0")
 }
 ```
 

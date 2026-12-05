@@ -1769,28 +1769,27 @@ r90 <- terra::rast(
   ymin = y1 - 90 * grid$dimensions$height, ymax = y1,
   resolution = 90, crs = "EPSG:3338"
 )
-full_tiles <- ee_tiles(a90$clip(ak)$unmask(-32768L), r90, 2000, 2000)
+forested <- a90$select(c("VV", "forest"))$
+  updateMask(a90$select("forest")$gt(0))
+full_tiles <- ee_tiles(forested$clip(ak)$unmask(-32768L), r90, 2000, 2000)
 class_filled <- ee$Image(class_asset)$unmask(0L, FALSE)
 class_tiles <- ee_tiles(class_filled, r90, 4800, 4800)
 
-release_dir <- "03.outputs/release"
-full_tif <- file.path(release_dir, "spruce_susceptibility_alaska_90m.tif")
-class_tif <- sub("\\.tif$", "_class.tif", full_tif)
+full_tif <- "03.outputs/sbsa-v1/sbsa_90m_v1.tif"
+class_tif <- "03.outputs/sbsa-v1/sbsa_class_v1.tif"
 cog <- c("COMPRESS=DEFLATE", "BIGTIFF=IF_SAFER", "NUM_THREADS=ALL_CPUS")
 cog_mean <- c(cog, "PREDICTOR=2", "RESAMPLING=AVERAGE")
 
 vrt <- tempfile(fileext = ".vrt")
 sf::gdal_utils("buildvrt", full_tiles, vrt, quiet = TRUE)
 x <- readLines(vrt)
-for (i in 1:3) {
-  x <- sub(
-    sprintf('(<VRTRasterBand dataType="Int16" band="%d"[^>]*>)', i),
-    sprintf(
-      "\\1<Description>%s</Description><Scale>0.01</Scale><Offset>0</Offset>",
-      c("VV", "scenes", "forest")[i]
-    ),
-    x
-  )
+tags <- c(
+  "<Description>VV</Description><Scale>0.01</Scale><Offset>0</Offset>",
+  "<Description>forest</Description>"
+)
+for (i in 1:2) {
+  band <- sprintf('(<VRTRasterBand dataType="Int16" band="%d"[^>]*>)', i)
+  x <- sub(band, paste0("\\1", tags[i]), x)
 }
 writeLines(x, vrt)
 sf::gdal_utils(
@@ -1816,11 +1815,6 @@ terra::writeRaster(
   cl, class_tif,
   filetype = "COG", datatype = "INT1U", NAflag = 0,
   gdal = c(cog, "RESAMPLING=NEAREST")
-)
-utils::zip(
-  file.path(release_dir, "spruce_susceptibility_alaska_90m.zip"),
-  c(full_tif, class_tif),
-  flags = "-j -0"
 )
 ```
 
